@@ -685,7 +685,9 @@
                 CONFIG.SHEET_ID +
                 "/values/" + encodeURIComponent(CONFIG.RANGE) +
                 "?key=" + CONFIG.API_KEY;
-            const res = await fetch(url + (url.includes("?") ? "&" : "?") + "_ts=" + Date.now(), {
+            // Do not add custom query parameters to the Google Sheets API URL:
+            // the Sheets API rejects unknown parameters such as _ts.
+            const res = await fetch(url, {
                 cache: "no-store"
             });
             const data = await res.json();
