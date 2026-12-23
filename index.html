@@ -510,6 +510,19 @@
     .redirect-tip strong { color:#e2eaf5; font-size:.8rem; }
     .redirect-tip span { color:#91a0b7; font-size:.78rem; line-height:1.55; }
     .redirect-actions { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+
+    .visitor-prompt { max-width:440px; margin:18px auto 0; text-align:left; }
+    .visitor-prompt label { display:block; margin:0 0 8px; color:#b8c6d9; font-size:.72rem; font-weight:750; letter-spacing:.08em; text-transform:uppercase; }
+    .visitor-prompt input {
+      width:100%; min-height:49px; padding:13px 14px; border-radius:11px;
+      border:1px solid rgba(148,163,184,.24); background:rgba(4,10,20,.7);
+      color:#f4f7fb; font:500 .92rem Inter,sans-serif; outline:none;
+    }
+    .visitor-prompt input:focus { border-color:rgba(125,211,252,.72); box-shadow:0 0 0 4px rgba(125,211,252,.09); }
+    .visitor-prompt button { width:100%; margin-top:12px; }
+    .visitor-prompt .prompt-note { margin:10px 0 0; color:#8191a9; font-size:.74rem; line-height:1.5; text-align:center; }
+    .visitor-prompt .prompt-error { min-height:18px; margin:8px 0 0; color:#fca5a5; font-size:.78rem; }
+
     .redirect-primary,.redirect-secondary {
       display:inline-flex; align-items:center; justify-content:center; min-height:43px; padding:11px 15px;
       border-radius:10px; font:750 .82rem Inter,sans-serif; text-decoration:none; cursor:pointer;
@@ -739,7 +752,9 @@
                 return {
                     code,
                     url,
-                    track: rawTrack === "1" ? "1" : "0"
+                    // 0/blank = no tracking, 1 = fixed Visitor label,
+                    // 2 = ask the visitor for a username before redirecting.
+                    track: ["1", "2"].includes(rawTrack) ? rawTrack : "0"
                 };
             }).filter(item => item.code && safeHttpUrl(item.url));
         }
@@ -1044,6 +1059,52 @@
             }[ch]));
         }
 
+        let pendingNamedVisit = null;
+
+        async function continueNamedVisit(event) {
+            if (event) event.preventDefault();
+            if (!pendingNamedVisit) return;
+
+            const input = document.getElementById("visitorUsername");
+            const button = document.getElementById("visitorContinue");
+            const error = document.getElementById("visitorPromptError");
+            const username = String(input?.value || "").trim();
+
+            if (!username) {
+                if (error) error.textContent = "Please enter a username to continue.";
+                input?.focus();
+                return;
+            }
+
+            if (username.length > 80) {
+                if (error) error.textContent = "Please keep your username to 80 characters or fewer.";
+                input?.focus();
+                return;
+            }
+
+            button.disabled = true;
+            button.textContent = "Continuing…";
+            if (error) error.textContent = "";
+            const visit = pendingNamedVisit;
+
+            try {
+                await submitForm(
+                    CONFIG.ANALYTICS_FORM_ACTION,
+                    CONFIG.ANALYTICS_FIELDS,
+                    {
+                        code: normalizeCode(visit.code),
+                        url: visit.url,
+                        user: username
+                    }
+                );
+            } catch (submitError) {
+                console.error("URL Mini: named visit submission failed; continuing redirect.", submitError);
+            }
+
+            pendingNamedVisit = null;
+            window.location.replace(visit.url);
+        }
+
         async function openCode(code) {
             // Short-link visitors should see only the redirect/loading screen.
             document.querySelector(".nav-tabs").style.display = "none";
@@ -1073,9 +1134,36 @@ if (!hit || !safeHttpUrl(hit.url)) {
     `;
     return;
 }
-                // Only links explicitly created with Track = 1 send visit analytics.
+                const trackingMode = String(hit.track ?? "0").trim();
+
+                // Track = 2: collect a visitor-chosen username before redirecting.
+                if (trackingMode === "2") {
+                    pendingNamedVisit = { code: normalizeCode(code), url: hit.url };
+                    status.innerHTML = `
+                        <div class="redirect-state">
+                            <div class="redirect-icon" style="border-color:rgba(125,211,252,.25);background:rgba(125,211,252,.08);color:#9be7fb;">@</div>
+                            <div class="redirect-kicker" style="color:#9be7fb;">ONE QUICK STEP</div>
+                            <h2>Enter your username to continue</h2>
+                            <p>This link's owner has enabled named visit tracking. Enter the username you'd like associated with this visit.</p>
+                            <form class="visitor-prompt" onsubmit="continueNamedVisit(event)">
+                                <label for="visitorUsername">Your username</label>
+                                <input id="visitorUsername" name="username" type="text" maxlength="80"
+                                    autocomplete="nickname" placeholder="Enter your username" required>
+                                <div class="prompt-error" id="visitorPromptError" role="alert"></div>
+                                <button id="visitorContinue" type="submit">Continue to link</button>
+                                <p class="prompt-note">Your username will be included with this visit in the link owner's analytics.</p>
+                            </form>
+                        </div>
+                    `;
+                    document.getElementById("visitorUsername")?.focus();
+                    return;
+                }
+
                 status.textContent = "Opening link…";
-                if (String(hit.track).trim() === "1") {
+
+                // Track = 1 uses the fixed Visitor label. Track = 0 or blank
+                // redirects without sending any analytics event.
+                if (trackingMode === "1") {
                     try {
                         await submitForm(
                             CONFIG.ANALYTICS_FORM_ACTION,
@@ -1088,6 +1176,7 @@ if (!hit || !safeHttpUrl(hit.url)) {
                 } else {
                     console.info("URL Mini: visit tracking is disabled for this short link.");
                 }
+
                 window.location.replace(hit.url);
             } catch (err) {
                 status.textContent = err.message || "Could not look up this link.";
