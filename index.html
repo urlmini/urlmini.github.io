@@ -385,7 +385,7 @@
                     </table>
                 </div>
             </div>
-            <p class="analytics-help">Analytics are read from the Database.</p>
+            <p class="analytics-help">Analytics are read from the configured Google Sheet tab. Each matching row represents a recorded visit. The dashboard does not display or expose the URL and User fields.</p>
         </div>
 
         <div class="card" id="createCard">
@@ -568,7 +568,7 @@
             const btn = document.getElementById("makeBtn");
 
             if (CONFIG.API_KEY.indexOf("PASTE_") === 0 || CONFIG.FORM_ACTION.indexOf("PASTE_") !== -1) {
-                show("error", "Add your Database API key and Form action URL in the CONFIG block.");
+                show("error", "Add your Sheets API key and Google Form action URL in the CONFIG block.");
                 return;
             }
             if (!dest) {
@@ -661,7 +661,7 @@
         }
 
         async function fetchAnalyticsRows() {
-            // Resolve the tab name from its stable Database numeric ID (gid).
+            // Resolve the tab name from its stable Google Sheets numeric ID (gid).
             const metadataUrl =
                 "https://sheets.googleapis.com/v4/spreadsheets/" +
                 CONFIG.SHEET_ID +
