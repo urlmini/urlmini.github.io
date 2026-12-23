@@ -6,11 +6,11 @@ const SUPPORT_URL =
    "https://t.me/SnappQuest/42";
 
 // Link shortener
-// Database SHORTS with headers: date | code | url | user
+// Database SHORTS with headers: date | code | url | user | track
 const SHORTS = {
   SHEET_ID: "1ZUUmPDQGseg5bGEagOeFy89akZRtFQAIm5MksrGOrtw",
   API_KEY: "AIzaSyCs8fSiITdfU4WyZRgKsWRlbhAKeJaVC0Q",
-  RANGE: "SHORTS!A:D",
+  RANGE: "SHORTS!A:E",
   GO_URL: "https://urlmini.github.io",
 
   // Existing form used for creating short links
@@ -19,11 +19,12 @@ const SHORTS = {
     FIELDS: {
       code: "entry.1136799663",
       url: "entry.314328174",
-      user: "entry.1530086966"
+      user: "entry.1530086966",
+      track: "entry.32107167"
     }
   },
 
-  // Separate Google Form + response spreadsheet used only for visit analytics
+  // Separate Form + response data used only for visit analytics
   ANALYTICS: {
     SHEET_ID: "1Ccvrf7d3SzFfGVRMgMMAHpTxHy9wOwyUiWe7nZblYZg",
 
