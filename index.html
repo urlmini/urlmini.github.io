@@ -698,8 +698,8 @@
                 CONFIG.SHEET_ID +
                 "/values/" + encodeURIComponent(CONFIG.RANGE) +
                 "?key=" + CONFIG.API_KEY;
-            // Do not add custom query parameters to the Google Sheets API URL:
-            // the Sheets API rejects unknown parameters such as _ts.
+            // Do not add custom query parameters to the Google Data API URL:
+            // the Data API rejects unknown parameters such as _ts.
             const res = await fetch(url, {
                 cache: "no-store"
             });
