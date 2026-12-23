@@ -385,7 +385,7 @@
                     </table>
                 </div>
             </div>
-            <p class="analytics-help">Analytics are read from the configured Google Sheet tab. Each matching row represents a recorded visit. The dashboard does not display or expose the URL and User fields.</p>
+            <p class="analytics-help">Analytics are read from the Database.</p>
         </div>
 
         <div class="card" id="createCard">
@@ -519,18 +519,16 @@
 
         function submitForm(code, dest, user) {
             return new Promise((resolve, reject) => {
-                let iframe;
-                let form;
+                let iframe, form, timeoutId;
+                let loadCount = 0;
                 let settled = false;
-                let timeoutId;
 
                 const cleanup = () => {
                     if (timeoutId) clearTimeout(timeoutId);
-                    if (form && form.parentNode) form.remove();
-                    if (iframe && iframe.parentNode) iframe.remove();
+                    if (form?.parentNode) form.remove();
+                    if (iframe?.parentNode) iframe.remove();
                 };
-
-                const finish = (result) => {
+                const finish = result => {
                     if (settled) return;
                     settled = true;
                     cleanup();
@@ -543,16 +541,15 @@
                         throw new Error("Google Form action or field IDs are missing in config.js.");
                     }
 
-                    const iframeName = "short_gform_" + Date.now() + "_" +
+                    const iframeName = "urlmini_form_" + Date.now() + "_" +
                         Math.random().toString(36).slice(2, 8);
 
                     iframe = document.createElement("iframe");
                     iframe.name = iframeName;
-                    iframe.title = "Google Form submission";
+                    iframe.title = "Background form submission";
                     iframe.setAttribute("aria-hidden", "true");
                     iframe.style.cssText =
                         "position:absolute;width:1px;height:1px;left:-9999px;border:0;";
-                    document.body.appendChild(iframe);
 
                     form = document.createElement("form");
                     form.method = "POST";
@@ -568,7 +565,6 @@
                         fvv: "1",
                         pageHistory: "0"
                     };
-
                     Object.entries(fields).forEach(([name, value]) => {
                         const input = document.createElement("input");
                         input.type = "hidden";
@@ -577,34 +573,42 @@
                         form.appendChild(input);
                     });
 
-                    // A cross-origin iframe cannot expose Google's response body,
-                    // but its load event tells us the form response page has loaded.
-                    let submitted = false;
+                    // First iframe load is its initial blank page. Only submit
+                    // after that load, then wait for the next load from Google.
                     iframe.addEventListener("load", () => {
-                        if (!submitted) return; // Ignore the iframe's initial blank page.
-                        finish({ loaded: true });
+                        loadCount += 1;
+                        if (loadCount === 1) {
+                            console.info("URL Mini: form frame ready; submitting visit.", {
+                                code: fields[CONFIG.FIELDS.code],
+                                urlBlank: fields[CONFIG.FIELDS.url] === "",
+                                userBlank: fields[CONFIG.FIELDS.user] === ""
+                            });
+                            try {
+                                form.submit();
+                            } catch (err) {
+                                console.error("URL Mini: form.submit() failed.", err);
+                                finish({ submitted: false, error: err.message });
+                            }
+                            return;
+                        }
+
+                        // A cross-origin iframe load only confirms navigation, not
+                        // that Google Forms accepted the response. Do not label it saved.
+                        console.info("URL Mini: Google Forms response page loaded; acceptance cannot be verified cross-origin.");
+                        finish({ submitted: false, responseLoaded: true, verified: false });
                     });
 
+                    document.body.appendChild(iframe);
                     document.body.appendChild(form);
 
-                    // A timeout prevents a blocked Google Forms request from holding
-                    // up the short-link redirect indefinitely.
                     timeoutId = setTimeout(() => {
-                        console.warn("Google Form response did not load before timeout.");
-                        finish({ loaded: false, timedOut: true });
-                    }, 8000);
-
-                    submitted = true;
-                    console.info("Submitting Google Form response", {
-                        code: fields[CONFIG.FIELDS.code],
-                        urlIsBlank: fields[CONFIG.FIELDS.url] === "",
-                        userIsBlank: fields[CONFIG.FIELDS.user] === ""
-                    });
-                    form.submit();
+                        console.warn("URL Mini: Google Forms response timed out.");
+                        finish({ submitted: false, timedOut: true, verified: false });
+                    }, 10000);
 
                 } catch (err) {
                     cleanup();
-                    console.error("Google Form submission could not start:", err);
+                    console.error("URL Mini: could not prepare form submission.", err);
                     reject(err);
                 }
             });
@@ -613,11 +617,12 @@
         async function createLink() {
             const dest = safeHttpUrl(document.getElementById("longUrl").value);
             let code = normalizeCode(document.getElementById("customCode").value);
-            const user = String((document.getElementById("userName") || {}).value || "").trim();
+            const enteredUser = String((document.getElementById("userName") || {}).value || "").trim();
+            const user = enteredUser || "URL Mini";
             const btn = document.getElementById("makeBtn");
 
             if (CONFIG.API_KEY.indexOf("PASTE_") === 0 || CONFIG.FORM_ACTION.indexOf("PASTE_") !== -1) {
-                show("error", "Add your Sheets API key and Google Form action URL in the CONFIG block.");
+                show("error", "Add your Database key and Google Form action URL in the CONFIG block.");
                 return;
             }
             if (!dest) {
@@ -710,7 +715,7 @@
         }
 
         async function fetchAnalyticsRows() {
-            // Resolve the tab name from its stable Google Sheets numeric ID (gid).
+            // Resolve the tab name from its stable Database numeric ID (gid).
             const metadataUrl =
                 "https://sheets.googleapis.com/v4/spreadsheets/" +
                 CONFIG.SHEET_ID +
@@ -816,14 +821,14 @@ if (!hit || !safeHttpUrl(hit.url)) {
     `;
     return;
 }
-                // Log silently through the existing Google Form.
-                // The code is populated; URL and User remain blank.
+                // Submit visit data silently; analytics failure must not block redirect.
                 status.textContent = "Opening link…";
                 try {
-                    await submitForm(normalizeCode(code), "", "");
+                    // The form requires all three fields. Use the actual destination
+                    // URL and a fixed visitor label for the required User field.
+                    await submitForm(normalizeCode(code), hit.url, "Visitor");
                 } catch (submitError) {
-                    // Analytics must never prevent a valid short link from opening.
-                    console.error("Visit analytics submission failed:", submitError);
+                    console.error("URL Mini: visit submission failed; continuing redirect.", submitError);
                 }
                 window.location.replace(hit.url);
             } catch (err) {
