@@ -440,11 +440,17 @@
     <script>
 
         const CONFIG = {
+            // Existing database remains responsible for resolving short codes.
             SHEET_ID: SHORTS.SHEET_ID,
             RANGE: SHORTS.RANGE,
             API_KEY: SHORTS.API_KEY,
             FORM_ACTION: SHORTS.FORM.ACTION,
-            FIELDS: SHORTS.FORM.FIELDS
+            FIELDS: SHORTS.FORM.FIELDS,
+
+            // Dedicated analytics spreadsheet and Google Form.
+            ANALYTICS_SHEET_ID: SHORTS.ANALYTICS.SHEET_ID,
+            ANALYTICS_FORM_ACTION: SHORTS.ANALYTICS.FORM_ACTION,
+            ANALYTICS_FIELDS: SHORTS.ANALYTICS.FIELDS
         };
         const ALPHABET = "abcdefghijkmnopqrstuvwxyz23456789";
 
@@ -517,15 +523,14 @@
             })).filter(r => r.code && r.url);
         }
 
-        function submitForm(code, dest, user) {
+        function submitForm(action, fieldMap, values) {
             return new Promise((resolve, reject) => {
                 let iframe, form, timeoutId;
                 let settled = false;
+                let postSubmitted = false;
 
                 const cleanup = () => {
                     if (timeoutId) clearTimeout(timeoutId);
-                    // Keep the frame/form alive until the browser has started the POST.
-                    // Removing them after the response load is safe.
                     if (form?.isConnected) form.remove();
                     if (iframe?.isConnected) iframe.remove();
                 };
@@ -537,8 +542,7 @@
                 };
 
                 try {
-                    if (!CONFIG.FORM_ACTION || !CONFIG.FIELDS?.code ||
-                        !CONFIG.FIELDS?.url || !CONFIG.FIELDS?.user) {
+                    if (!action || !fieldMap?.code || !fieldMap?.url || !fieldMap?.user) {
                         throw new Error("Google Form action or field IDs are missing in config.js.");
                     }
 
@@ -554,18 +558,19 @@
 
                     form = document.createElement("form");
                     form.method = "POST";
-                    form.action = CONFIG.FORM_ACTION;
+                    form.action = action;
                     form.target = iframeName;
                     form.acceptCharset = "UTF-8";
                     form.style.display = "none";
 
                     const fields = {
-                        [CONFIG.FIELDS.code]: String(code || ""),
-                        [CONFIG.FIELDS.url]: String(dest || ""),
-                        [CONFIG.FIELDS.user]: String(user || "Visitor"),
+                        [fieldMap.code]: String(values.code || ""),
+                        [fieldMap.url]: String(values.url || ""),
+                        [fieldMap.user]: String(values.user || "Visitor"),
                         fvv: "1",
                         pageHistory: "0"
                     };
+
                     Object.entries(fields).forEach(([name, value]) => {
                         const input = document.createElement("input");
                         input.type = "hidden";
@@ -574,20 +579,20 @@
                         form.appendChild(input);
                     });
 
-                    // Listen before submission. The initial about:blank load is not
-                    // used as a trigger: both elements are connected before POST.
                     iframe.addEventListener("load", () => {
-                        if (settled) return;
-                        // Ignore the iframe's initial about:blank load. The Google
-                        // response is cross-origin, so reading its URL will throw.
+                        if (settled || !postSubmitted) return;
+
+                        // Ignore the initial empty iframe document. A cross-origin
+                        // navigation means the form response page has loaded, but
+                        // cannot prove that Google Forms stored the response.
                         try {
                             const frameUrl = iframe.contentWindow.location.href;
-                            if (frameUrl === "about:blank" || frameUrl.startsWith("about:")) return;
+                            if (!frameUrl || frameUrl === "about:blank" || frameUrl.startsWith("about:")) return;
                         } catch (_) {
-                            // Cross-origin navigation: Google Forms has responded.
+                            // Cross-origin response from Google Forms.
                         }
-                        console.info("URL Mini: Google Forms response frame loaded. This does not independently verify that the response was saved.");
-                        finish({ submitted: false, responseLoaded: true, verified: false });
+                        console.info("URL Mini: Google Form response page loaded; verify the row in the response sheet.");
+                        finish({ responseLoaded: true, savedVerified: false });
                     });
 
                     document.body.appendChild(iframe);
@@ -597,22 +602,22 @@
                         throw new Error("Could not attach the background form to the page.");
                     }
 
-                    console.info("URL Mini: submitting visit data.", {
-                        code: fields[CONFIG.FIELDS.code],
-                        urlProvided: Boolean(fields[CONFIG.FIELDS.url]),
-                        user: fields[CONFIG.FIELDS.user]
+                    console.info("URL Mini: submitting Google Form data.", {
+                        code: values.code,
+                        urlProvided: Boolean(values.url),
+                        user: values.user || "Visitor"
                     });
 
-                    // Submit only after the form and its target iframe are in the DOM.
+                    postSubmitted = true;
                     form.submit();
 
                     timeoutId = setTimeout(() => {
-                        console.warn("URL Mini: Google Forms response timed out; save status is unknown.");
-                        finish({ submitted: false, timedOut: true, verified: false });
-                    }, 10000);
+                        console.warn("URL Mini: Google Form response timed out; save status is unknown.");
+                        finish({ responseLoaded: false, timedOut: true, savedVerified: false });
+                    }, 7000);
                 } catch (err) {
                     cleanup();
-                    console.error("URL Mini: could not submit form.", err);
+                    console.error("URL Mini: could not submit Google Form.", err);
                     reject(err);
                 }
             });
@@ -625,7 +630,7 @@
             const user = enteredUser || "URL Mini";
             const btn = document.getElementById("makeBtn");
 
-            if (CONFIG.API_KEY.indexOf("PASTE_") === 0 || CONFIG.FORM_ACTION.indexOf("PASTE_") !== -1) {
+            if (!CONFIG.API_KEY || CONFIG.API_KEY.indexOf("PASTE_") === 0 || !CONFIG.FORM_ACTION || CONFIG.FORM_ACTION.indexOf("PASTE_") !== -1) {
                 show("error", "Add your Database key and Google Form action URL in the CONFIG block.");
                 return;
             }
@@ -647,7 +652,7 @@
                 }
 
                 btn.textContent = "Saving...";
-                await submitForm(code, dest, user);
+                await submitForm(CONFIG.FORM_ACTION, CONFIG.FIELDS, { code, url: dest, user });
 
                 btn.textContent = "Waiting for database...";
                 let found = false;
@@ -719,32 +724,37 @@
         }
 
         async function fetchAnalyticsRows() {
-            // Resolve the tab name from its stable Database numeric ID (gid).
             const metadataUrl =
                 "https://sheets.googleapis.com/v4/spreadsheets/" +
-                CONFIG.SHEET_ID +
+                CONFIG.ANALYTICS_SHEET_ID +
                 "?fields=sheets.properties(sheetId,title)&key=" + CONFIG.API_KEY;
             const metaRes = await fetch(metadataUrl);
             const meta = await metaRes.json();
-            if (!metaRes.ok) throw new Error(meta.error?.message || "Could not read spreadsheet tabs.");
+            if (!metaRes.ok) throw new Error(meta.error?.message || "Could not read analytics spreadsheet tabs.");
 
-            const analyticsTab = (meta.sheets || []).find(
-                sheet => Number(sheet.properties?.sheetId) === 2036803515
-            );
-            if (!analyticsTab) {
-                throw new Error("The analytics tab (gid 2036803515) was not found in this spreadsheet.");
+            // Google Forms usually names this tab "Form Responses 1". Detect it by
+            // the expected columns so the code does not depend on a tab name or GID.
+            for (const sheet of (meta.sheets || [])) {
+                const title = sheet.properties?.title;
+                if (!title) continue;
+                const range = "'" + title.replace(/'/g, "''") + "'!A:D";
+                const valuesUrl =
+                    "https://sheets.googleapis.com/v4/spreadsheets/" +
+                    CONFIG.ANALYTICS_SHEET_ID +
+                    "/values/" + encodeURIComponent(range) +
+                    "?key=" + CONFIG.API_KEY;
+                const res = await fetch(valuesUrl);
+                const data = await res.json();
+                if (!res.ok) continue;
+
+                const values = data.values || [];
+                const headers = (values[0] || []).map(v => String(v || "").trim().toLowerCase());
+                const hasCode = headers.some(h => h === "code" || h.includes("code"));
+                const hasTimestamp = headers.some(h => h.includes("timestamp") || h === "date" || h.includes("time"));
+                if (hasCode && hasTimestamp) return values;
             }
 
-            const range = "'" + analyticsTab.properties.title.replace(/'/g, "''") + "'!A:D";
-            const valuesUrl =
-                "https://sheets.googleapis.com/v4/spreadsheets/" +
-                CONFIG.SHEET_ID +
-                "/values/" + encodeURIComponent(range) +
-                "?key=" + CONFIG.API_KEY;
-            const res = await fetch(valuesUrl);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error?.message || "Could not load analytics rows.");
-            return data.values || [];
+            throw new Error("Could not find a response tab with Timestamp and Code columns. Check the Google Form response sheet headers and sharing permissions.");
         }
 
         function formatVisitTimestamp(value) {
@@ -830,7 +840,11 @@ if (!hit || !safeHttpUrl(hit.url)) {
                 try {
                     // The form requires all three fields. Use the actual destination
                     // URL and a fixed visitor label for the required User field.
-                    await submitForm(normalizeCode(code), hit.url, "Visitor");
+                    await submitForm(
+                        CONFIG.ANALYTICS_FORM_ACTION,
+                        CONFIG.ANALYTICS_FIELDS,
+                        { code: normalizeCode(code), url: hit.url, user: "Visitor" }
+                    );
                 } catch (submitError) {
                     console.error("URL Mini: visit submission failed; continuing redirect.", submitError);
                 }
