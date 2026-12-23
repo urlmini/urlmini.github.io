@@ -520,13 +520,14 @@
         function submitForm(code, dest, user) {
             return new Promise((resolve, reject) => {
                 let iframe, form, timeoutId;
-                let loadCount = 0;
                 let settled = false;
 
                 const cleanup = () => {
                     if (timeoutId) clearTimeout(timeoutId);
-                    if (form?.parentNode) form.remove();
-                    if (iframe?.parentNode) iframe.remove();
+                    // Keep the frame/form alive until the browser has started the POST.
+                    // Removing them after the response load is safe.
+                    if (form?.isConnected) form.remove();
+                    if (iframe?.isConnected) iframe.remove();
                 };
                 const finish = result => {
                     if (settled) return;
@@ -561,7 +562,7 @@
                     const fields = {
                         [CONFIG.FIELDS.code]: String(code || ""),
                         [CONFIG.FIELDS.url]: String(dest || ""),
-                        [CONFIG.FIELDS.user]: String(user || ""),
+                        [CONFIG.FIELDS.user]: String(user || "Visitor"),
                         fvv: "1",
                         pageHistory: "0"
                     };
@@ -573,42 +574,45 @@
                         form.appendChild(input);
                     });
 
-                    // First iframe load is its initial blank page. Only submit
-                    // after that load, then wait for the next load from Google.
+                    // Listen before submission. The initial about:blank load is not
+                    // used as a trigger: both elements are connected before POST.
                     iframe.addEventListener("load", () => {
-                        loadCount += 1;
-                        if (loadCount === 1) {
-                            console.info("URL Mini: form frame ready; submitting visit.", {
-                                code: fields[CONFIG.FIELDS.code],
-                                urlBlank: fields[CONFIG.FIELDS.url] === "",
-                                userBlank: fields[CONFIG.FIELDS.user] === ""
-                            });
-                            try {
-                                form.submit();
-                            } catch (err) {
-                                console.error("URL Mini: form.submit() failed.", err);
-                                finish({ submitted: false, error: err.message });
-                            }
-                            return;
+                        if (settled) return;
+                        // Ignore the iframe's initial about:blank load. The Google
+                        // response is cross-origin, so reading its URL will throw.
+                        try {
+                            const frameUrl = iframe.contentWindow.location.href;
+                            if (frameUrl === "about:blank" || frameUrl.startsWith("about:")) return;
+                        } catch (_) {
+                            // Cross-origin navigation: Google Forms has responded.
                         }
-
-                        // A cross-origin iframe load only confirms navigation, not
-                        // that Google Forms accepted the response. Do not label it saved.
-                        console.info("URL Mini: Google Forms response page loaded; acceptance cannot be verified cross-origin.");
+                        console.info("URL Mini: Google Forms response frame loaded. This does not independently verify that the response was saved.");
                         finish({ submitted: false, responseLoaded: true, verified: false });
                     });
 
                     document.body.appendChild(iframe);
                     document.body.appendChild(form);
 
+                    if (!iframe.isConnected || !form.isConnected) {
+                        throw new Error("Could not attach the background form to the page.");
+                    }
+
+                    console.info("URL Mini: submitting visit data.", {
+                        code: fields[CONFIG.FIELDS.code],
+                        urlProvided: Boolean(fields[CONFIG.FIELDS.url]),
+                        user: fields[CONFIG.FIELDS.user]
+                    });
+
+                    // Submit only after the form and its target iframe are in the DOM.
+                    form.submit();
+
                     timeoutId = setTimeout(() => {
-                        console.warn("URL Mini: Google Forms response timed out.");
+                        console.warn("URL Mini: Google Forms response timed out; save status is unknown.");
                         finish({ submitted: false, timedOut: true, verified: false });
                     }, 10000);
-
                 } catch (err) {
                     cleanup();
-                    console.error("URL Mini: could not prepare form submission.", err);
+                    console.error("URL Mini: could not submit form.", err);
                     reject(err);
                 }
             });
