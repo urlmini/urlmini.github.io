@@ -311,6 +311,37 @@
     .toast { border:1px solid rgba(148,163,184,.18); background:#111c30; }
     .error,.ok { border-radius:12px; padding:14px 16px; }
     .hint { color:#91a5bf; font-size:.78rem; line-height:1.6; margin-top:18px; }
+    /* Responsive layout refinements */
+    html { width:100%; overflow-x:hidden; }
+    body { width:100%; overflow-x:hidden; }
+    .wrap { width:100%; max-width:760px; }
+    .card { min-width:0; }
+    input, button { max-width:100%; }
+    .analytics-table-wrap { width:100%; -webkit-overflow-scrolling:touch; }
+    @media (max-width:560px) {
+      body { padding:14px 10px 28px; }
+      .wrap { margin:10px auto; }
+      .nav-tabs { gap:6px; padding:5px; border-radius:13px; }
+      .nav-tabs button { padding:12px 8px; font-size:.82rem; }
+      .card { padding:20px 15px; border-radius:17px; }
+      h1 { font-size:1.55rem; }
+      .sub { font-size:.87rem; margin-bottom:22px; }
+      input { padding:13px 12px; font-size:16px; }
+      .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .stat-box { min-width:0; padding:13px 11px; }
+      .stat-value { font-size:1.5rem; }
+      .analytics-table { min-width:380px; }
+      .powered-by { font-size:.72rem; }
+    }
+    @media (max-width:360px) {
+      .stats-grid { grid-template-columns:1fr; }
+      .nav-tabs button { font-size:.76rem; }
+      .card { padding:18px 12px; }
+    }
+    @media (min-width:561px) and (max-width:800px) {
+      .wrap { max-width:680px; }
+      .card { padding:28px 24px; }
+    }
     @media (max-width:560px) {
       body { padding:18px 12px 32px; }
       .wrap { margin:16px auto; }
@@ -354,7 +385,7 @@
                     </table>
                 </div>
             </div>
-            <p class="analytics-help">Analytics are read from the database.</p>
+            <p class="analytics-help">Analytics are read from the Database.</p>
         </div>
 
         <div class="card" id="createCard">
@@ -537,7 +568,7 @@
             const btn = document.getElementById("makeBtn");
 
             if (CONFIG.API_KEY.indexOf("PASTE_") === 0 || CONFIG.FORM_ACTION.indexOf("PASTE_") !== -1) {
-                show("error", "Add your Database API key and Google Form action URL in the CONFIG block.");
+                show("error", "Add your Database API key and Form action URL in the CONFIG block.");
                 return;
             }
             if (!dest) {
@@ -718,7 +749,10 @@
         }
 
         async function openCode(code) {
+            // Short-link visitors should see only the redirect/loading screen.
+            document.querySelector(".nav-tabs").style.display = "none";
             document.getElementById("createCard").style.display = "none";
+            document.getElementById("analyticsCard").style.display = "none";
             document.getElementById("goCard").style.display = "block";
             const status = document.getElementById("goStatus");
             try {
@@ -733,11 +767,11 @@ if (!hit || !safeHttpUrl(hit.url)) {
     `;
     return;
 }
-                status.textContent = "Recording visit…";
-                // Reuse the existing Google Form submission logic:
-                // code is recorded, while url and user are intentionally blank.
+                // Log the visit silently through the existing Google Form.
+                // The short code is submitted; URL and User fields remain blank.
+                // Keep the visitor-facing message focused on opening the link.
+                status.textContent = "Opening link…";
                 await submitForm(normalizeCode(code), "", "");
-                status.textContent = "Redirecting…";
                 window.location.replace(hit.url);
             } catch (err) {
                 status.textContent = err.message || "Could not look up this link.";
