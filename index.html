@@ -350,6 +350,28 @@
       .stat-box { padding:15px; min-height:100px; }
     }
 
+
+        .track-option {
+            display:flex;
+            align-items:flex-start;
+            gap:11px;
+            margin:16px 0 18px;
+            padding:13px 14px;
+            border:1px solid var(--border);
+            border-radius:12px;
+            background:rgba(148,163,184,.045);
+            cursor:pointer;
+        }
+        .track-option input {
+            width:17px;
+            height:17px;
+            margin:2px 0 0;
+            accent-color:var(--accent, #38bdf8);
+            flex:0 0 auto;
+        }
+        .track-option span { display:flex; flex-direction:column; gap:4px; }
+        .track-option strong { font-size:.88rem; color:var(--text); }
+        .track-option small { font-size:.76rem; line-height:1.45; color:var(--muted); font-weight:400; }
     </style>
 </head>
 <body>
@@ -385,7 +407,7 @@
                     </table>
                 </div>
             </div>
-            <p class="analytics-help">Analytics are read from the Database.</p>
+            <p class="analytics-help">Only visits to short links created with “Track visits” enabled are recorded.</p>
         </div>
 
         <div class="card" id="createCard">
@@ -399,6 +421,10 @@
             <input id="customCode" type="text" maxlength="24" placeholder="leave blank to auto-generate" spellcheck="false">
             <label for="userName">User</label>
             <input id="userName" type="text" maxlength="80" placeholder="who created this link" spellcheck="false">
+            <label class="track-option" for="trackLink">
+                <input type="checkbox" id="trackLink">
+                <span><strong>Track visits</strong><small>Optional. When enabled, visits to this short link will be recorded in Analytics.</small></span>
+            </label>
             <button type="button" id="makeBtn" onclick="createLink()">Create short link</button>
             <div class="result" id="result">
                 <label>Your short link</label>
@@ -512,14 +538,23 @@
             const header = (values[0] || []).map(v => String(v || "").trim().toLowerCase());
             let codeIdx = header.findIndex(h => h === "code" || h.includes("code"));
             let urlIdx = header.findIndex(h => h === "url" || h.includes("url") || h.includes("link"));
-            const start = (codeIdx >= 0 && urlIdx >= 0) ? 1 : 0;
-            if (codeIdx < 0 || urlIdx < 0) {
-                if ((values[0] || []).length >= 3) { codeIdx = 1; urlIdx = 2; }
-                else { codeIdx = 0; urlIdx = 1; }
+            let trackIdx = header.findIndex(h => h === "track" || h.includes("track"));
+            const hasHeaders = codeIdx >= 0 && urlIdx >= 0;
+            const start = hasHeaders ? 1 : 0;
+            if (!hasHeaders) {
+                if ((values[0] || []).length >= 3) {
+                    codeIdx = 1;
+                    urlIdx = 2;
+                } else {
+                    codeIdx = 0;
+                    urlIdx = 1;
+                }
             }
+            if (trackIdx < 0) trackIdx = hasHeaders ? -1 : 4;
             return values.slice(start).map(row => ({
                 code: normalizeCode(row[codeIdx]),
-                url: String(row[urlIdx] || "").trim()
+                url: String(row[urlIdx] || "").trim(),
+                track: trackIdx >= 0 ? String(row[trackIdx] ?? "").trim() : "0"
             })).filter(r => r.code && r.url);
         }
 
@@ -567,6 +602,7 @@
                         [fieldMap.code]: String(values.code || ""),
                         [fieldMap.url]: String(values.url || ""),
                         [fieldMap.user]: String(values.user || "Visitor"),
+                        ...(fieldMap.track ? { [fieldMap.track]: String(values.track ?? "0") } : {}),
                         fvv: "1",
                         pageHistory: "0"
                     };
@@ -652,7 +688,8 @@
                 }
 
                 btn.textContent = "Saving...";
-                await submitForm(CONFIG.FORM_ACTION, CONFIG.FIELDS, { code, url: dest, user });
+                const track = document.getElementById("trackLink").checked ? "1" : "0";
+                await submitForm(CONFIG.FORM_ACTION, CONFIG.FIELDS, { code, url: dest, user, track });
 
                 btn.textContent = "Waiting for database...";
                 let found = false;
@@ -835,18 +872,20 @@ if (!hit || !safeHttpUrl(hit.url)) {
     `;
     return;
 }
-                // Submit visit data silently; analytics failure must not block redirect.
+                // Only links explicitly created with Track = 1 send visit analytics.
                 status.textContent = "Opening link…";
-                try {
-                    // The form requires all three fields. Use the actual destination
-                    // URL and a fixed visitor label for the required User field.
-                    await submitForm(
-                        CONFIG.ANALYTICS_FORM_ACTION,
-                        CONFIG.ANALYTICS_FIELDS,
-                        { code: normalizeCode(code), url: hit.url, user: "Visitor" }
-                    );
-                } catch (submitError) {
-                    console.error("URL Mini: visit submission failed; continuing redirect.", submitError);
+                if (String(hit.track).trim() === "1") {
+                    try {
+                        await submitForm(
+                            CONFIG.ANALYTICS_FORM_ACTION,
+                            CONFIG.ANALYTICS_FIELDS,
+                            { code: normalizeCode(code), url: hit.url, user: "Visitor" }
+                        );
+                    } catch (submitError) {
+                        console.error("URL Mini: visit submission failed; continuing redirect.", submitError);
+                    }
+                } else {
+                    console.info("URL Mini: visit tracking is disabled for this short link.");
                 }
                 window.location.replace(hit.url);
             } catch (err) {
