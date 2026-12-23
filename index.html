@@ -519,14 +519,42 @@
 
         function submitForm(code, dest, user) {
             return new Promise((resolve, reject) => {
+                let iframe;
+                let form;
+                let settled = false;
+                let timeoutId;
+
+                const cleanup = () => {
+                    if (timeoutId) clearTimeout(timeoutId);
+                    if (form && form.parentNode) form.remove();
+                    if (iframe && iframe.parentNode) iframe.remove();
+                };
+
+                const finish = (result) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve(result);
+                };
+
                 try {
-                    const iframeName = "short_gform_" + Date.now();
-                    const iframe = document.createElement("iframe");
+                    if (!CONFIG.FORM_ACTION || !CONFIG.FIELDS?.code ||
+                        !CONFIG.FIELDS?.url || !CONFIG.FIELDS?.user) {
+                        throw new Error("Google Form action or field IDs are missing in config.js.");
+                    }
+
+                    const iframeName = "short_gform_" + Date.now() + "_" +
+                        Math.random().toString(36).slice(2, 8);
+
+                    iframe = document.createElement("iframe");
                     iframe.name = iframeName;
-                    iframe.style.display = "none";
+                    iframe.title = "Google Form submission";
+                    iframe.setAttribute("aria-hidden", "true");
+                    iframe.style.cssText =
+                        "position:absolute;width:1px;height:1px;left:-9999px;border:0;";
                     document.body.appendChild(iframe);
 
-                    const form = document.createElement("form");
+                    form = document.createElement("form");
                     form.method = "POST";
                     form.action = CONFIG.FORM_ACTION;
                     form.target = iframeName;
@@ -534,28 +562,49 @@
                     form.style.display = "none";
 
                     const fields = {
-                        [CONFIG.FIELDS.code]: code,
-                        [CONFIG.FIELDS.url]: dest,
-                        [CONFIG.FIELDS.user]: user,
+                        [CONFIG.FIELDS.code]: String(code || ""),
+                        [CONFIG.FIELDS.url]: String(dest || ""),
+                        [CONFIG.FIELDS.user]: String(user || ""),
                         fvv: "1",
                         pageHistory: "0"
                     };
-                    Object.keys(fields).forEach(name => {
+
+                    Object.entries(fields).forEach(([name, value]) => {
                         const input = document.createElement("input");
                         input.type = "hidden";
                         input.name = name;
-                        input.value = fields[name];
+                        input.value = value;
                         form.appendChild(input);
                     });
 
+                    // A cross-origin iframe cannot expose Google's response body,
+                    // but its load event tells us the form response page has loaded.
+                    let submitted = false;
+                    iframe.addEventListener("load", () => {
+                        if (!submitted) return; // Ignore the iframe's initial blank page.
+                        finish({ loaded: true });
+                    });
+
                     document.body.appendChild(form);
+
+                    // A timeout prevents a blocked Google Forms request from holding
+                    // up the short-link redirect indefinitely.
+                    timeoutId = setTimeout(() => {
+                        console.warn("Google Form response did not load before timeout.");
+                        finish({ loaded: false, timedOut: true });
+                    }, 8000);
+
+                    submitted = true;
+                    console.info("Submitting Google Form response", {
+                        code: fields[CONFIG.FIELDS.code],
+                        urlIsBlank: fields[CONFIG.FIELDS.url] === "",
+                        userIsBlank: fields[CONFIG.FIELDS.user] === ""
+                    });
                     form.submit();
-                    setTimeout(() => {
-                        form.remove();
-                        iframe.remove();
-                        resolve();
-                    }, 2200);
+
                 } catch (err) {
+                    cleanup();
+                    console.error("Google Form submission could not start:", err);
                     reject(err);
                 }
             });
@@ -767,11 +816,15 @@ if (!hit || !safeHttpUrl(hit.url)) {
     `;
     return;
 }
-                // Log the visit silently through the existing Google Form.
-                // The short code is submitted; URL and User fields remain blank.
-                // Keep the visitor-facing message focused on opening the link.
+                // Log silently through the existing Google Form.
+                // The code is populated; URL and User remain blank.
                 status.textContent = "Opening link…";
-                await submitForm(normalizeCode(code), "", "");
+                try {
+                    await submitForm(normalizeCode(code), "", "");
+                } catch (submitError) {
+                    // Analytics must never prevent a valid short link from opening.
+                    console.error("Visit analytics submission failed:", submitError);
+                }
                 window.location.replace(hit.url);
             } catch (err) {
                 status.textContent = err.message || "Could not look up this link.";
